@@ -22,6 +22,7 @@ type Config struct {
 	ClientIPStrategy      string
 	ClientIPStrategyDepth int
 	ClientIPStrategyPool  []string
+	TrustedProxies        []string
 }
 
 func (c Config) Validate() error {
@@ -68,5 +69,6 @@ func FromCLIContext(ctx *cli.Context) Config {
 		ClientIPStrategy:      ctx.String("client-ip-strategy"),
 		ClientIPStrategyDepth: ctx.Int("client-ip-strategy-depth"),
 		ClientIPStrategyPool:  ctx.StringSlice("client-ip-strategy-pool"),
+		TrustedProxies:        ctx.StringSlice("trusted-proxies"),
 	}
 }

@@ -96,6 +96,11 @@ var Server = &cli.Command{
 			Value:   1,
 		},
 		&cli.StringSliceFlag{
+			Name:    "trusted-proxies",
+			Usage:   "Proxy CIDRs allowed to supply X-Forwarded-For. Required for depth and pool.",
+			EnvVars: []string{"TRUSTED_PROXIES"},
+		},
+		&cli.StringSliceFlag{
 			Name:    "client-ip-strategy-pool",
 			Usage:   "Pool of IPs to use for the pool strategy. First IP not in this pool will be used.",
 			EnvVars: []string{"CLIENT_IP_STRATEGY_POOL"},

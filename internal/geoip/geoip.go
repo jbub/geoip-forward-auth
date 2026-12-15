@@ -58,14 +58,13 @@ func NewService(log *slog.Logger, cfg config.Config) (*Service, error) {
 		countryBlacklist[cnt] = struct{}{}
 	}
 
-	resolver, err := newResolver(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("unable to create resolver: %w", err)
-	}
-
 	clientIPStrat, err := newClientIPStrategy(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("unable to create client IP strategy: %w", err)
+	}
+	resolver, err := newResolver(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("unable to create resolver: %w", err)
 	}
 
 	return &Service{
@@ -97,9 +96,9 @@ func newClientIPStrategy(cfg config.Config) (ClientIPStrategy, error) {
 	case "remote-addr":
 		return ipaddr.NewRemoteAddrStrategy(), nil
 	case "depth":
-		return ipaddr.NewDepthStrategy(cfg.ClientIPStrategyDepth), nil
+		return ipaddr.NewDepthStrategy(cfg.ClientIPStrategyDepth, cfg.TrustedProxies)
 	case "pool":
-		return ipaddr.NewPoolStrategy(cfg.ClientIPStrategyPool), nil
+		return ipaddr.NewPoolStrategy(cfg.ClientIPStrategyPool, cfg.TrustedProxies)
 	default:
 		return nil, fmt.Errorf("unknown client IP strategy: %s", cfg.ClientIPStrategy)
 	}

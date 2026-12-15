@@ -4,10 +4,14 @@ services:
     command:
       - "--api.insecure=true"
       - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
       - "--entrypoints.web.address=:8000"
       - "--log.level=DEBUG"
     ports:
       - "8000:8000"
+    networks:
+      - default
+      - auth
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     labels:
@@ -26,7 +30,7 @@ services:
       - "traefik.http.routers.whoami.entrypoints=web"
       - "traefik.http.routers.whoami.rule=Host(`whoami.localhost`)"
       - "traefik.http.routers.whoami.middlewares=geoip-auth"
-      - "traefik.http.middlewares.geoip-auth.forwardauth.trustforwardheader=true"
+      - "traefik.http.middlewares.geoip-auth.forwardauth.trustforwardheader=false"
       - "traefik.http.middlewares.geoip-auth.forwardauth.address=http://geoip-forward-auth:8080/auth"
     depends_on:
       - traefik
@@ -40,10 +44,20 @@ services:
       LOG_LEVEL: "debug"
       COUNTRY_RESOLVER: "ip2location"
       IP2LOCATION_DATABASE: "/IP2LOCATION-LITE-DB1.IPV6.BIN"
-      CLIENT_IP_STRATEGY: "remote-addr"
-    ports:
-      - "8080:8080"
+      CLIENT_IP_STRATEGY: "depth"
+      CLIENT_IP_STRATEGY_DEPTH: "1"
+      TRUSTED_PROXIES: "172.30.0.0/29"
+      COUNTRY_WHITELIST: "sk,at"
+    networks:
+      - auth
     volumes:
-      - "./IP2LOCATION-LITE-DB1.IPV6.BIN:/IP2LOCATION-LITE-DB1.IPV6.BIN"
+      - "./IP2LOCATION-LITE-DB1.IPV6.BIN:/IP2LOCATION-LITE-DB1.IPV6.BIN:ro"
     depends_on:
       - traefik
+
+networks:
+  auth:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/29
