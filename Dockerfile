@@ -2,7 +2,7 @@ FROM golang:1.27 AS builder
 COPY . .
 RUN CGO_ENABLED=0 go build -ldflags "-extldflags '-static'" -tags netgo -o /bin/geoip-forward-auth
 
-FROM alpine:3.23
+FROM alpine:3.25
 LABEL maintainer="Juraj Bubniak <juraj.bubniak@gmail.com>"
 
 RUN addgroup -S geoip-forward-auth \
