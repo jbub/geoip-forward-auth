@@ -102,7 +102,7 @@ var Server = &cli.Command{
 		},
 		&cli.StringSliceFlag{
 			Name:    "client-ip-strategy-pool",
-			Usage:   "Pool of IPs to use for the pool strategy. First IP not in this pool will be used.",
+			Usage:   "IPs or CIDRs to skip from right to left in X-Forwarded-For with the pool strategy.",
 			EnvVars: []string{"CLIENT_IP_STRATEGY_POOL"},
 		},
 	},

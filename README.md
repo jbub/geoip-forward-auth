@@ -8,7 +8,7 @@ Traefik ForwardAuth service that allows or denies requests by client IP or count
 | --- | --- | --- |
 | `remote-addr` (default) | Uses the IP of the peer directly connected to the service. | No |
 | `depth` | Counts from the right of `X-Forwarded-For` using `CLIENT_IP_STRATEGY_DEPTH`. A depth of `1` picks the rightmost entry. | Yes |
-| `pool` | Reads `X-Forwarded-For` from right to left and picks the first non-empty entry outside the exact IP list in `CLIENT_IP_STRATEGY_POOL`. | Yes |
+| `pool` | Reads `X-Forwarded-For` from right to left and skips blanks and IPs matching any address or CIDR in `CLIENT_IP_STRATEGY_POOL`. | Yes |
 
 ## Traefik setup
 

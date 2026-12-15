@@ -48,7 +48,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("client-ip-strategy-depth must be greater than 0")
 	}
 	if c.ClientIPStrategy == "pool" && len(c.ClientIPStrategyPool) < 1 {
-		return fmt.Errorf("client-ip-strategy-pool must contain at least one IP")
+		return fmt.Errorf("client-ip-strategy-pool must contain at least one IP or CIDR")
 	}
 	return nil
 }
