@@ -5,8 +5,9 @@ import (
 	"net/netip"
 
 	"github.com/ip2location/ip2location-go/v9"
-	"github.com/jbub/geoip-forward-auth/internal/geoip/geoiperr"
 )
+
+const unassignedCountryCode = "-"
 
 func NewResolver(dbPath string) (*Resolver, error) {
 	db, err := ip2location.OpenDB(dbPath)
@@ -27,8 +28,8 @@ func (r *Resolver) ResolveCountryCode(addr netip.Addr) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if rec.Country_short == "-" {
-		return "", fmt.Errorf("%w: %v", geoiperr.ErrCountryCodeNotFound, err)
+	if rec.Country_short == unassignedCountryCode {
+		return "", nil
 	}
 	return rec.Country_short, nil
 }

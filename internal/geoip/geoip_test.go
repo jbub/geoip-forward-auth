@@ -1,6 +1,7 @@
 package geoip
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,7 +12,60 @@ import (
 
 	"github.com/hashicorp/golang-lru/v2/expirable"
 	"github.com/jbub/geoip-forward-auth/internal/config"
+	"github.com/jbub/geoip-forward-auth/internal/ipaddr"
 )
+
+func TestAllowCachesDenialWithoutCountryCode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "no country code",
+		},
+		{
+			name: "resolver error",
+			err:  errors.New("database read error"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolver := &stubCountryResolver{
+				err: tc.err,
+			}
+			svc := &Service{
+				log:           slog.New(slog.NewJSONHandler(io.Discard, nil)),
+				resolver:      resolver,
+				clientIPStrat: ipaddr.NewRemoteAddrStrategy(),
+				allowCache:    expirable.NewLRU[netip.Addr, allowEntry](10, nil, time.Hour),
+				metrics:       newMetrics(),
+			}
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://auth/auth", nil)
+			req.RemoteAddr = "203.0.113.7:1234"
+			req.Header.Set("X-Forwarded-Host", "protected.example")
+
+			if svc.Allow(req) {
+				t.Fatal("Allow() allowed a request without a country code")
+			}
+			if svc.Allow(req) {
+				t.Fatal("Allow() allowed a request with a cached denial")
+			}
+			if resolver.calls != 1 {
+				t.Fatalf("resolver calls = %d, want 1", resolver.calls)
+			}
+		})
+	}
+}
+
+type stubCountryResolver struct {
+	err   error
+	calls int
+}
+
+func (r *stubCountryResolver) ResolveCountryCode(_ netip.Addr) (string, error) {
+	r.calls++
+	return "", r.err
+}
 
 func TestForwardedIPRequiresTrustedPeer(t *testing.T) {
 	for _, strategy := range []string{

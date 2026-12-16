@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/netip"
 
-	"github.com/jbub/geoip-forward-auth/internal/geoip/geoiperr"
 	"github.com/oschwald/geoip2-golang/v2"
 )
 
@@ -26,9 +25,6 @@ func (r *Resolver) ResolveCountryCode(addr netip.Addr) (string, error) {
 	rec, err := r.db.Country(addr)
 	if err != nil {
 		return "", err
-	}
-	if !rec.HasData() {
-		return "", fmt.Errorf("%w: %v", geoiperr.ErrCountryCodeNotFound, err)
 	}
 	return rec.Country.ISOCode, nil
 }

@@ -2,7 +2,6 @@ package geoip
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/hashicorp/golang-lru/v2/expirable"
 	"github.com/jbub/geoip-forward-auth/internal/config"
-	"github.com/jbub/geoip-forward-auth/internal/geoip/geoiperr"
 	"github.com/jbub/geoip-forward-auth/internal/geoip/ip2location"
 	"github.com/jbub/geoip-forward-auth/internal/geoip/maxmind"
 	"github.com/jbub/geoip-forward-auth/internal/ipaddr"
@@ -19,10 +17,15 @@ import (
 )
 
 type CountryResolver interface {
+	// ResolveCountryCode looks up the country code for an IP address in the
+	// GeoIP database. It returns an empty string and a nil error if the database
+	// has no country code for that address.
 	ResolveCountryCode(addr netip.Addr) (string, error)
 }
 
 type ClientIPStrategy interface {
+	// GetClientIP selects the client IP from the request's peer address or
+	// forwarding headers.
 	GetClientIP(req *http.Request) string
 }
 
@@ -229,12 +232,11 @@ func (s *Service) allowPrivateAddr(ctx context.Context, client clientAddress) bo
 func (s *Service) allowCountry(ctx context.Context, client clientAddress) allowEntry {
 	code, err := s.resolver.ResolveCountryCode(client.addr)
 	if err != nil {
-		if errors.Is(err, geoiperr.ErrCountryCodeNotFound) {
-			client.log.LogAttrs(ctx, slog.LevelDebug, "country code not found")
-			return allowEntry{}
-		}
-
 		client.log.LogAttrs(ctx, slog.LevelError, "unable to resolve country code", slog.String("error", err.Error()))
+		return allowEntry{}
+	}
+	if code == "" {
+		client.log.LogAttrs(ctx, slog.LevelDebug, "country code not found")
 		return allowEntry{}
 	}
 
