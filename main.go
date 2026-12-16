@@ -14,7 +14,7 @@ func main() {
 	app := &cli.App{
 		Name: "geoip-forward-auth",
 		Commands: []*cli.Command{
-			cmd.Server,
+			cmd.NewServerCommand(),
 		},
 		Version: version.Version,
 	}

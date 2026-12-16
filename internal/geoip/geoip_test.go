@@ -3,6 +3,7 @@ package geoip
 import (
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"testing"
@@ -13,20 +14,30 @@ import (
 )
 
 func TestForwardedIPRequiresTrustedPeer(t *testing.T) {
-	for _, strategy := range []string{"depth", "pool"} {
+	for _, strategy := range []string{
+		"depth",
+		"pool",
+	} {
 		t.Run(strategy, func(t *testing.T) {
 			strat, err := newClientIPStrategy(config.Config{
 				ClientIPStrategy:      strategy,
 				ClientIPStrategyDepth: 1,
-				ClientIPStrategyPool:  []string{"172.30.0.2"},
-				TrustedProxies:        []string{"172.30.0.2/32", "2001:db8::2/128"},
+				ClientIPStrategyPool: []string{
+					"172.30.0.2",
+				},
+				TrustedProxies: []string{
+					"172.30.0.2/32",
+					"2001:db8::2/128",
+				},
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			svc := &Service{
-				log:           slog.New(slog.NewJSONHandler(io.Discard, nil)),
-				ipWhitelist:   []netip.Prefix{netip.MustParsePrefix("203.0.113.7/32")},
+				log: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+				ipWhitelist: []netip.Prefix{
+					netip.MustParsePrefix("203.0.113.7/32"),
+				},
 				clientIPStrat: strat,
 				allowCache:    expirable.NewLRU[netip.Addr, allowEntry](10, nil, time.Hour),
 				metrics:       newMetrics(),
@@ -36,18 +47,45 @@ func TestForwardedIPRequiresTrustedPeer(t *testing.T) {
 				peer string
 				want bool
 			}{
-				{"172.30.0.2:1234", true},
-				{"[2001:db8::2]:1234", true},
-				{"[::ffff:172.30.0.2]:1234", true},
-				{"198.51.100.10:1234", false},
-				{"172.30.0.3:1234", false},
-				{"[2001:db8::3]:1234", false},
-				{"172.30.0.2", false},
-				{"proxy.example:1234", false},
-				{"[2001:db8::2%eth0]:1234", false},
+				{
+					peer: "172.30.0.2:1234",
+					want: true,
+				},
+				{
+					peer: "[2001:db8::2]:1234",
+					want: true,
+				},
+				{
+					peer: "[::ffff:172.30.0.2]:1234",
+					want: true,
+				},
+				{
+					peer: "198.51.100.10:1234",
+					want: false,
+				},
+				{
+					peer: "172.30.0.3:1234",
+					want: false,
+				},
+				{
+					peer: "[2001:db8::3]:1234",
+					want: false,
+				},
+				{
+					peer: "172.30.0.2",
+					want: false,
+				},
+				{
+					peer: "proxy.example:1234",
+					want: false,
+				},
+				{
+					peer: "[2001:db8::2%eth0]:1234",
+					want: false,
+				},
 			} {
 				t.Run(tc.peer, func(t *testing.T) {
-					req := httptest.NewRequest("GET", "http://auth/auth", nil)
+					req := httptest.NewRequest(http.MethodGet, "http://auth/auth", nil)
 					req.RemoteAddr = tc.peer
 					req.Header.Set("X-Forwarded-Host", "protected.example")
 					req.Header.Set("X-Forwarded-For", "203.0.113.7")
@@ -61,11 +99,33 @@ func TestForwardedIPRequiresTrustedPeer(t *testing.T) {
 }
 
 func TestHeaderStrategiesRejectInvalidProxyConfiguration(t *testing.T) {
-	for _, strategy := range []string{"depth", "pool"} {
-		for _, proxies := range [][]string{nil, {""}, {"172.30.0.2"}, {"bad/32"}, {"172.30.0.2/32", "bad"}} {
+	for _, strategy := range []string{
+		"depth",
+		"pool",
+	} {
+		for _, proxies := range [][]string{
+			nil,
+			{
+				"",
+			},
+			{
+				"172.30.0.2",
+			},
+			{
+				"bad/32",
+			},
+			{
+				"172.30.0.2/32",
+				"bad",
+			},
+		} {
 			_, err := newClientIPStrategy(config.Config{
-				ClientIPStrategy: strategy, ClientIPStrategyDepth: 1,
-				ClientIPStrategyPool: []string{"172.30.0.2"}, TrustedProxies: proxies,
+				ClientIPStrategy:      strategy,
+				ClientIPStrategyDepth: 1,
+				ClientIPStrategyPool: []string{
+					"172.30.0.2",
+				},
+				TrustedProxies: proxies,
 			})
 			if err == nil {
 				t.Errorf("%s accepted trusted proxies %q", strategy, proxies)
@@ -75,11 +135,13 @@ func TestHeaderStrategiesRejectInvalidProxyConfiguration(t *testing.T) {
 }
 
 func TestRemoteAddrDoesNotRequireProxyTrust(t *testing.T) {
-	strat, err := newClientIPStrategy(config.Config{ClientIPStrategy: "remote-addr"})
+	strat, err := newClientIPStrategy(config.Config{
+		ClientIPStrategy: "remote-addr",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest("GET", "http://auth/auth", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://auth/auth", nil)
 	req.RemoteAddr = "198.51.100.10:1234"
 	req.Header.Set("X-Forwarded-For", "203.0.113.7")
 	if got := strat.GetClientIP(req); got != "198.51.100.10" {

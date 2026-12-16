@@ -7,7 +7,9 @@ import (
 )
 
 func TestTrustedProxyHeaderSelection(t *testing.T) {
-	depth, err := NewDepthStrategy(2, []string{" 172.30.0.0/29 "})
+	depth, err := NewDepthStrategy(2, []string{
+		" 172.30.0.0/29 ",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,18 +30,63 @@ func TestTrustedProxyHeaderSelection(t *testing.T) {
 		header string
 		want   string
 	}{
-		{"depth", depth.GetClientIP, "198.51.100.1, 203.0.113.7, 172.30.0.2", "203.0.113.7"},
-		{"depth missing", depth.GetClientIP, "", ""},
-		{"depth short", depth.GetClientIP, "203.0.113.7", ""},
-		{"pool", pool.GetClientIP, "198.51.100.1, 203.0.113.7, 172.30.0.2", "203.0.113.7"},
-		{"pool CIDRs", pool.GetClientIP, "198.51.100.1, 2001:db8:3::7, 192.0.2.99, 2001:db8:1::7, 172.30.0.2", "2001:db8:3::7"},
-		{"pool IPv6 address", pool.GetClientIP, "203.0.113.7, 2001:db8:2:0:0:0:0:1", "203.0.113.7"},
-		{"pool missing", pool.GetClientIP, "", ""},
-		{"pool exhausted", pool.GetClientIP, "192.0.2.99, 172.30.0.2", ""},
-		{"pool invalid header entry", pool.GetClientIP, "203.0.113.7, invalid, 172.30.0.2", ""},
+		{
+			name:   "depth",
+			getIP:  depth.GetClientIP,
+			header: "198.51.100.1, 203.0.113.7, 172.30.0.2",
+			want:   "203.0.113.7",
+		},
+		{
+			name:   "depth missing",
+			getIP:  depth.GetClientIP,
+			header: "",
+			want:   "",
+		},
+		{
+			name:   "depth short",
+			getIP:  depth.GetClientIP,
+			header: "203.0.113.7",
+			want:   "",
+		},
+		{
+			name:   "pool",
+			getIP:  pool.GetClientIP,
+			header: "198.51.100.1, 203.0.113.7, 172.30.0.2",
+			want:   "203.0.113.7",
+		},
+		{
+			name:   "pool CIDRs",
+			getIP:  pool.GetClientIP,
+			header: "198.51.100.1, 2001:db8:3::7, 192.0.2.99, 2001:db8:1::7, 172.30.0.2",
+			want:   "2001:db8:3::7",
+		},
+		{
+			name:   "pool IPv6 address",
+			getIP:  pool.GetClientIP,
+			header: "203.0.113.7, 2001:db8:2:0:0:0:0:1",
+			want:   "203.0.113.7",
+		},
+		{
+			name:   "pool missing",
+			getIP:  pool.GetClientIP,
+			header: "",
+			want:   "",
+		},
+		{
+			name:   "pool exhausted",
+			getIP:  pool.GetClientIP,
+			header: "192.0.2.99, 172.30.0.2",
+			want:   "",
+		},
+		{
+			name:   "pool invalid header entry",
+			getIP:  pool.GetClientIP,
+			header: "203.0.113.7, invalid, 172.30.0.2",
+			want:   "",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest("GET", "http://auth/auth", nil)
+			req := httptest.NewRequest(http.MethodGet, "http://auth/auth", nil)
 			req.RemoteAddr = "172.30.0.2:1234"
 			req.Header.Set("X-Forwarded-For", tc.header)
 			if got := tc.getIP(req); got != tc.want {
@@ -47,7 +94,9 @@ func TestTrustedProxyHeaderSelection(t *testing.T) {
 			}
 		})
 	}
-	if _, err := NewDepthStrategy(0, []string{"172.30.0.2/32"}); err == nil {
+	if _, err := NewDepthStrategy(0, []string{
+		"172.30.0.2/32",
+	}); err == nil {
 		t.Fatal("zero depth accepted")
 	}
 }

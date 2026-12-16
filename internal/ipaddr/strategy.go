@@ -1,10 +1,12 @@
 package ipaddr
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -12,26 +14,28 @@ func NewRemoteAddrStrategy() *RemoteAddrStrategy {
 	return &RemoteAddrStrategy{}
 }
 
-type RemoteAddrStrategy struct {
-}
+type RemoteAddrStrategy struct{}
 
 func (s *RemoteAddrStrategy) GetClientIP(req *http.Request) string {
 	ip, _, err := net.SplitHostPort(req.RemoteAddr)
 	if err != nil {
-		ip = req.RemoteAddr
+		return req.RemoteAddr
 	}
 	return ip
 }
 
 func NewDepthStrategy(depth int, trustedProxies []string) (*DepthStrategy, error) {
 	if depth <= 0 {
-		return nil, fmt.Errorf("client-ip-strategy-depth must be greater than 0")
+		return nil, errors.New("client-ip-strategy-depth must be greater than 0")
 	}
 	prefixes, err := parseTrustedProxies(trustedProxies)
 	if err != nil {
 		return nil, err
 	}
-	return &DepthStrategy{depth: depth, trustedProxies: prefixes}, nil
+	return &DepthStrategy{
+		depth:          depth,
+		trustedProxies: prefixes,
+	}, nil
 }
 
 type DepthStrategy struct {
@@ -53,8 +57,7 @@ func (s *DepthStrategy) GetClientIP(req *http.Request) string {
 		return ""
 	}
 
-	ip := strings.TrimSpace(ips[len(ips)-s.depth])
-	return ip
+	return strings.TrimSpace(ips[len(ips)-s.depth])
 }
 
 func NewPoolStrategy(pool, trustedProxies []string) (*PoolStrategy, error) {
@@ -62,14 +65,9 @@ func NewPoolStrategy(pool, trustedProxies []string) (*PoolStrategy, error) {
 	if err != nil {
 		return nil, err
 	}
-	excluded := make([]netip.Prefix, 0, len(pool))
-	for _, value := range pool {
-		value = strings.TrimSpace(value)
-		prefix, err := parsePoolEntry(value)
-		if err != nil {
-			return nil, err
-		}
-		excluded = append(excluded, prefix)
+	excluded, err := parsePoolEntries(pool)
+	if err != nil {
+		return nil, err
 	}
 	return &PoolStrategy{
 		excluded:       excluded,
@@ -94,7 +92,7 @@ func (s *PoolStrategy) GetClientIP(req *http.Request) string {
 	ips := strings.Split(header, ",")
 	for i := len(ips) - 1; i >= 0; i-- {
 		ip := strings.TrimSpace(ips[i])
-		if len(ip) == 0 {
+		if ip == "" {
 			continue
 		}
 		addr, err := netip.ParseAddr(ip)
@@ -106,6 +104,19 @@ func (s *PoolStrategy) GetClientIP(req *http.Request) string {
 		}
 	}
 	return ""
+}
+
+func parsePoolEntries(pool []string) ([]netip.Prefix, error) {
+	excluded := make([]netip.Prefix, 0, len(pool))
+	for _, value := range pool {
+		value = strings.TrimSpace(value)
+		prefix, err := parsePoolEntry(value)
+		if err != nil {
+			return nil, err
+		}
+		excluded = append(excluded, prefix)
+	}
+	return excluded, nil
 }
 
 func parsePoolEntry(value string) (netip.Prefix, error) {
@@ -137,7 +148,7 @@ func parseTrustedProxies(values []string) ([]netip.Prefix, error) {
 		prefixes = append(prefixes, prefix)
 	}
 	if len(prefixes) == 0 {
-		return nil, fmt.Errorf("trusted-proxies must contain at least one CIDR for header-based client IP strategies")
+		return nil, errors.New("trusted-proxies must contain at least one CIDR for header-based client IP strategies")
 	}
 	return prefixes, nil
 }
@@ -155,10 +166,7 @@ func trustedPeer(req *http.Request, prefixes []netip.Prefix) bool {
 }
 
 func containsAddr(prefixes []netip.Prefix, addr netip.Addr) bool {
-	for _, prefix := range prefixes {
-		if prefix.Contains(addr) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(prefixes, func(prefix netip.Prefix) bool {
+		return prefix.Contains(addr)
+	})
 }

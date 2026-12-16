@@ -8,12 +8,14 @@ import (
 	"github.com/oschwald/geoip2-golang/v2"
 )
 
-func NewResolver(databasePath string) (*Resolver, error) {
-	db, err := geoip2.Open(databasePath)
+func NewResolver(dbPath string) (*Resolver, error) {
+	db, err := geoip2.Open(dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("unable to open maxmind database: %w", err)
 	}
-	return &Resolver{db: db}, nil
+	return &Resolver{
+		db: db,
+	}, nil
 }
 
 type Resolver struct {

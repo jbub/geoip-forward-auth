@@ -1,7 +1,7 @@
 package config
 
 import (
-	"fmt"
+	"errors"
 	"time"
 
 	"github.com/urfave/cli/v2"
@@ -27,28 +27,28 @@ type Config struct {
 
 func (c Config) Validate() error {
 	if c.ListenAddr == "" {
-		return fmt.Errorf("listen-addr must be specified")
+		return errors.New("listen-addr must be specified")
 	}
 	if c.LogLevel == "" {
-		return fmt.Errorf("log-level must be specified")
+		return errors.New("log-level must be specified")
 	}
 	if c.CountryResolver == "" {
-		return fmt.Errorf("country-resolver must be specified")
+		return errors.New("country-resolver must be specified")
 	}
 	if c.CacheSize <= 0 {
-		return fmt.Errorf("cache-size must be greater than 0")
+		return errors.New("cache-size must be greater than 0")
 	}
 	if c.CacheTTL <= 0 {
-		return fmt.Errorf("cache-ttl must be greater than 0")
+		return errors.New("cache-ttl must be greater than 0")
 	}
 	if c.ClientIPStrategy == "" {
-		return fmt.Errorf("client-ip-strategy must be specified")
+		return errors.New("client-ip-strategy must be specified")
 	}
 	if c.ClientIPStrategy == "depth" && c.ClientIPStrategyDepth <= 0 {
-		return fmt.Errorf("client-ip-strategy-depth must be greater than 0")
+		return errors.New("client-ip-strategy-depth must be greater than 0")
 	}
-	if c.ClientIPStrategy == "pool" && len(c.ClientIPStrategyPool) < 1 {
-		return fmt.Errorf("client-ip-strategy-pool must contain at least one IP or CIDR")
+	if c.ClientIPStrategy == "pool" && len(c.ClientIPStrategyPool) == 0 {
+		return errors.New("client-ip-strategy-pool must contain at least one IP or CIDR")
 	}
 	return nil
 }

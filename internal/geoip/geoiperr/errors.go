@@ -1,9 +1,9 @@
 package geoiperr
 
-import (
-	"errors"
-)
+type countryCodeError string
 
-var (
-	ErrCountryCodeNotFound = errors.New("country code not found")
-)
+const ErrCountryCodeNotFound countryCodeError = "country code not found"
+
+func (err countryCodeError) Error() string {
+	return string(err)
+}

@@ -5,27 +5,26 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jbub/geoip-forward-auth/internal/config"
 	"github.com/jbub/geoip-forward-auth/internal/geoip"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-func New(cfg config.Config, reg prometheus.Gatherer, svc *geoip.Service) *Server {
+type Config struct {
+	ListenAddr string
+	Gatherer   prometheus.Gatherer
+	GeoIP      *geoip.Service
+}
+
+type Server struct {
+	srv *http.Server
+}
+
+func New(cfg Config) *Server {
 	mux := http.NewServeMux()
-	mux.Handle("GET /health", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("OK"))
-	}))
-	mux.Handle("GET /auth", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		allow := svc.Allow(req)
-		if !allow {
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{
+	mux.HandleFunc("GET /health", health)
+	mux.HandleFunc("GET /auth", authHandler(cfg.GeoIP))
+	mux.Handle("GET /metrics", promhttp.HandlerFor(cfg.Gatherer, promhttp.HandlerOpts{
 		EnableOpenMetrics: true,
 	}))
 
@@ -41,8 +40,19 @@ func New(cfg config.Config, reg prometheus.Gatherer, svc *geoip.Service) *Server
 	}
 }
 
-type Server struct {
-	srv *http.Server
+func health(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("OK"))
+}
+
+func authHandler(svc *geoip.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		if !svc.Allow(req) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}
 }
 
 func (s *Server) ListenAndServe() error {

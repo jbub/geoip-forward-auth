@@ -27,35 +27,9 @@ type ClientIPStrategy interface {
 }
 
 func NewService(log *slog.Logger, cfg config.Config) (*Service, error) {
-	var ipWhitelist []netip.Prefix
-	for _, cidr := range cfg.CIDRWhitelist {
-		cidr = strings.TrimSpace(cidr)
-		if cidr == "" {
-			continue
-		}
-		prefix, err := netip.ParsePrefix(cidr)
-		if err != nil {
-			return nil, err
-		}
-		ipWhitelist = append(ipWhitelist, prefix)
-	}
-
-	countryWhitelist := make(map[string]struct{}, len(cfg.CountryWhitelist))
-	for _, cnt := range cfg.CountryWhitelist {
-		cnt = strings.ToLower(strings.TrimSpace(cnt))
-		if cnt == "" {
-			continue
-		}
-		countryWhitelist[cnt] = struct{}{}
-	}
-
-	countryBlacklist := make(map[string]struct{}, len(cfg.CountryBlacklist))
-	for _, cnt := range cfg.CountryBlacklist {
-		cnt = strings.ToLower(strings.TrimSpace(cnt))
-		if cnt == "" {
-			continue
-		}
-		countryBlacklist[cnt] = struct{}{}
+	ipWhitelist, err := parseIPWhitelist(cfg.CIDRWhitelist)
+	if err != nil {
+		return nil, err
 	}
 
 	clientIPStrat, err := newClientIPStrategy(cfg)
@@ -73,22 +47,27 @@ func NewService(log *slog.Logger, cfg config.Config) (*Service, error) {
 		ipWhitelist:      ipWhitelist,
 		resolver:         resolver,
 		allowCache:       expirable.NewLRU[netip.Addr, allowEntry](cfg.CacheSize, nil, cfg.CacheTTL),
-		countryWhitelist: countryWhitelist,
-		countryBlacklist: countryBlacklist,
+		countryWhitelist: countrySet(cfg.CountryWhitelist),
+		countryBlacklist: countrySet(cfg.CountryBlacklist),
 		clientIPStrat:    clientIPStrat,
 		metrics:          newMetrics(),
 	}, nil
 }
 
-func newResolver(cfg config.Config) (CountryResolver, error) {
-	switch cfg.CountryResolver {
-	case "ip2location":
-		return ip2location.NewResolver(cfg.IP2LocationDatabase)
-	case "maxmind":
-		return maxmind.NewResolver(cfg.MaxmindDatabase)
-	default:
-		return nil, fmt.Errorf("unknown country resolver: %s", cfg.CountryResolver)
+func parseIPWhitelist(cidrs []string) ([]netip.Prefix, error) {
+	var prefixes []netip.Prefix
+	for _, cidr := range cidrs {
+		cidr = strings.TrimSpace(cidr)
+		if cidr == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(cidr)
+		if err != nil {
+			return nil, err
+		}
+		prefixes = append(prefixes, prefix)
 	}
+	return prefixes, nil
 }
 
 func newClientIPStrategy(cfg config.Config) (ClientIPStrategy, error) {
@@ -104,6 +83,29 @@ func newClientIPStrategy(cfg config.Config) (ClientIPStrategy, error) {
 	}
 }
 
+func newResolver(cfg config.Config) (CountryResolver, error) {
+	switch cfg.CountryResolver {
+	case "ip2location":
+		return ip2location.NewResolver(cfg.IP2LocationDatabase)
+	case "maxmind":
+		return maxmind.NewResolver(cfg.MaxmindDatabase)
+	default:
+		return nil, fmt.Errorf("unknown country resolver: %s", cfg.CountryResolver)
+	}
+}
+
+func countrySet(codes []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(codes))
+	for _, code := range codes {
+		code = strings.ToLower(strings.TrimSpace(code))
+		if code == "" {
+			continue
+		}
+		set[code] = struct{}{}
+	}
+	return set
+}
+
 type Service struct {
 	log              *slog.Logger
 	allowPrivate     bool
@@ -116,6 +118,11 @@ type Service struct {
 	metrics          *metrics
 }
 
+type clientAddress struct {
+	addr netip.Addr
+	log  *slog.Logger
+}
+
 type allowEntry struct {
 	allowed     bool
 	countryCode string
@@ -123,7 +130,7 @@ type allowEntry struct {
 }
 
 func (s *Service) Allow(req *http.Request) bool {
-	host := s.getHostname(req)
+	host := req.Header.Get("X-Forwarded-Host")
 	if host == "" {
 		s.log.LogAttrs(req.Context(), slog.LevelDebug, "no hostname found in request")
 		return false
@@ -142,7 +149,10 @@ func (s *Service) Allow(req *http.Request) bool {
 		return entry.allowed
 	}
 
-	entry := s.allow(req.Context(), log, addr)
+	entry := s.allow(req.Context(), clientAddress{
+		addr: addr,
+		log:  log,
+	})
 	s.allowCache.Add(addr, entry)
 	return entry.allowed
 }
@@ -155,6 +165,15 @@ func (s *Service) Collect(metrics chan<- prometheus.Metric) {
 	s.metrics.Collect(metrics)
 }
 
+func (s *Service) getClientAddr(req *http.Request) (netip.Addr, bool) {
+	ip := s.clientIPStrat.GetClientIP(req)
+	if ip == "" {
+		return netip.Addr{}, false
+	}
+	addr, err := netip.ParseAddr(ip)
+	return addr, err == nil
+}
+
 func (s *Service) getCachedEntry(addr netip.Addr) (allowEntry, bool) {
 	if entry, cached := s.allowCache.Get(addr); cached {
 		s.metrics.recordCacheHit()
@@ -164,89 +183,79 @@ func (s *Service) getCachedEntry(addr netip.Addr) (allowEntry, bool) {
 	return allowEntry{}, false
 }
 
-func (s *Service) allow(ctx context.Context, log *slog.Logger, addr netip.Addr) allowEntry {
-	if s.addrWhitelisted(ctx, log, addr) {
-		return allowEntry{allowed: true, decision: "whitelisted"}
+func (s *Service) allow(ctx context.Context, client clientAddress) allowEntry {
+	if s.addrWhitelisted(ctx, client) {
+		return allowEntry{
+			allowed:  true,
+			decision: "whitelisted",
+		}
 	}
-	if s.allowPrivateAddr(ctx, log, addr) {
-		return allowEntry{allowed: true, decision: "private_whitelisted"}
+	if s.allowPrivateAddr(ctx, client) {
+		return allowEntry{
+			allowed:  true,
+			decision: "private_whitelisted",
+		}
 	}
 
-	entry := s.allowCountry(ctx, log, addr)
+	entry := s.allowCountry(ctx, client)
 	if entry.countryCode != "" {
-		s.recordCountryDecision(ctx, log, entry)
+		s.metrics.recordCountryDecision(entry.countryCode, entry.decision)
+		client.log.LogAttrs(ctx, slog.LevelInfo, "country decision",
+			slog.String("country", entry.countryCode),
+			slog.String("decision", entry.decision),
+		)
 	}
 	return entry
 }
 
-func (s *Service) recordCountryDecision(ctx context.Context, log *slog.Logger, entry allowEntry) {
-	s.metrics.recordCountryDecision(entry.countryCode, entry.decision)
-	log.LogAttrs(ctx, slog.LevelInfo, "country decision", slog.String("country", entry.countryCode), slog.String("decision", entry.decision))
-}
-
-func (s *Service) allowPrivateAddr(ctx context.Context, log *slog.Logger, addr netip.Addr) bool {
-	if s.allowPrivate && addr.IsPrivate() {
-		log.LogAttrs(ctx, slog.LevelDebug, "private address allowed")
-		return true
-	}
-	return false
-}
-
-func (s *Service) addrWhitelisted(ctx context.Context, log *slog.Logger, addr netip.Addr) bool {
+func (s *Service) addrWhitelisted(ctx context.Context, client clientAddress) bool {
 	for _, prefix := range s.ipWhitelist {
-		if prefix.Contains(addr) {
-			log.LogAttrs(ctx, slog.LevelDebug, "address whitelisted by prefix", slog.String("prefix", prefix.String()))
+		if prefix.Contains(client.addr) {
+			client.log.LogAttrs(ctx, slog.LevelDebug, "address whitelisted by prefix", slog.String("prefix", prefix.String()))
 			return true
 		}
 	}
 	return false
 }
 
-func (s *Service) allowCountry(ctx context.Context, log *slog.Logger, addr netip.Addr) allowEntry {
-	countryCode, err := s.resolver.ResolveCountryCode(addr)
+func (s *Service) allowPrivateAddr(ctx context.Context, client clientAddress) bool {
+	if s.allowPrivate && client.addr.IsPrivate() {
+		client.log.LogAttrs(ctx, slog.LevelDebug, "private address allowed")
+		return true
+	}
+	return false
+}
+
+func (s *Service) allowCountry(ctx context.Context, client clientAddress) allowEntry {
+	code, err := s.resolver.ResolveCountryCode(client.addr)
 	if err != nil {
 		if errors.Is(err, geoiperr.ErrCountryCodeNotFound) {
-			log.LogAttrs(ctx, slog.LevelDebug, "country code not found")
-			return allowEntry{allowed: false}
+			client.log.LogAttrs(ctx, slog.LevelDebug, "country code not found")
+			return allowEntry{}
 		}
 
-		log.LogAttrs(ctx, slog.LevelError, "unable to resolve country code", slog.String("error", err.Error()))
-		return allowEntry{allowed: false}
+		client.log.LogAttrs(ctx, slog.LevelError, "unable to resolve country code", slog.String("error", err.Error()))
+		return allowEntry{}
 	}
 
-	countryCode = strings.ToLower(countryCode)
-	if s.countryWhitelisted(countryCode) {
-		return allowEntry{allowed: true, countryCode: countryCode, decision: "whitelisted"}
+	code = strings.ToLower(code)
+	if _, ok := s.countryWhitelist[code]; ok {
+		return allowEntry{
+			allowed:     true,
+			countryCode: code,
+			decision:    "whitelisted",
+		}
 	}
-	if s.countryBlacklisted(countryCode) {
-		return allowEntry{allowed: false, countryCode: countryCode, decision: "blacklisted"}
+	if _, ok := s.countryBlacklist[code]; ok {
+		return allowEntry{
+			countryCode: code,
+			decision:    "blacklisted",
+		}
 	}
-	return allowEntry{allowed: false, countryCode: countryCode, decision: "disallowed"}
-}
-
-func (s *Service) countryWhitelisted(countryCode string) bool {
-	_, exists := s.countryWhitelist[countryCode]
-	return exists
-}
-
-func (s *Service) countryBlacklisted(countryCode string) bool {
-	_, exists := s.countryBlacklist[countryCode]
-	return exists
-}
-
-func (s *Service) getHostname(req *http.Request) string {
-	return req.Header.Get("X-Forwarded-Host")
-}
-
-func (s *Service) getClientAddr(req *http.Request) (netip.Addr, bool) {
-	ip := s.clientIPStrat.GetClientIP(req)
-	if ip == "" {
-		return netip.Addr{}, false
+	return allowEntry{
+		countryCode: code,
+		decision:    "disallowed",
 	}
-	if addr, err := netip.ParseAddr(ip); err == nil {
-		return addr, true
-	}
-	return netip.Addr{}, false
 }
 
 func newMetrics() *metrics {
@@ -257,7 +266,10 @@ func newMetrics() *metrics {
 				Name:      "country_decisions_total",
 				Help:      "Total number of country decisions made, labeled by country code and decision.",
 			},
-			[]string{"country_code", "decision"},
+			[]string{
+				"country_code",
+				"decision",
+			},
 		),
 		cacheHitCounter: prometheus.NewCounter(
 			prometheus.CounterOpts{

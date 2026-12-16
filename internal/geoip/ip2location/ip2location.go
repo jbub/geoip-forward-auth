@@ -8,12 +8,14 @@ import (
 	"github.com/jbub/geoip-forward-auth/internal/geoip/geoiperr"
 )
 
-func NewResolver(databasePath string) (*Resolver, error) {
-	db, err := ip2location.OpenDB(databasePath)
+func NewResolver(dbPath string) (*Resolver, error) {
+	db, err := ip2location.OpenDB(dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("unable to open ip2location database: %w", err)
 	}
-	return &Resolver{db: db}, nil
+	return &Resolver{
+		db: db,
+	}, nil
 }
 
 type Resolver struct {
